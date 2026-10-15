@@ -1,297 +1,94 @@
-# 🎓 Student Management System
+# Student Management System
 
-<div align="center">
+A student administration application with a React frontend and an Express API. The current code includes student record management, attendance entry, grade management, authentication, and student document uploads.
 
-![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=white)
-![Node.js](https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=node.js&logoColor=white)
-![Express.js](https://img.shields.io/badge/Express.js-000000?style=for-the-badge&logo=express)
-![MongoDB](https://img.shields.io/badge/MongoDB-47A248?style=for-the-badge&logo=mongodb&logoColor=white)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)
+## Features in the repository
 
-**A full-stack academic management platform built with the MERN stack to streamline student administration, attendance tracking, examination management, and report generation.**
+- Sign in and token based API authentication.
+- Create, view, update, search, sort, and delete student records.
+- Record attendance by course and date.
+- Enter grades individually or in batches.
+- Upload documents to a student record.
+- View dashboard statistics and student details.
 
-Designed to simplify educational institution workflows through a centralized dashboard with secure authentication and efficient data management.
+The API applies role checks to write operations. The repository includes an example environment file for local configuration.
 
-[Features](#-features) • [Tech Stack](#-tech-stack) • [Installation](#-installation) • [Project Structure](#-project-structure)
+## Stack and structure
 
-</div>
+- `frontend/`: React 18, Vite, React Router, Axios, and Tailwind CSS.
+- `backend/`: Node.js, Express, MongoDB, and Mongoose.
+- `backend/routes/`: authentication, student, attendance, and grade endpoints.
+- `backend/models/`: user, student, attendance, and grade schemas.
+- `backend/middleware/`: authentication, role checks, validation, and error handling.
 
----
+The frontend and API are separate applications. The root `vercel.json` configures deployment of the frontend. The API must be run or deployed separately.
 
-# 📖 Overview
+## Local development
 
-The Student Management System is a comprehensive web application developed to digitize and simplify the administrative tasks of educational institutions.
+Prerequisites: Node.js 18 or newer, npm, and a MongoDB connection for the API.
 
-The platform enables administrators to manage student records, monitor attendance, record examination marks, and generate academic reports through an intuitive dashboard.
-
-This project demonstrates practical full-stack development using the MERN stack while following modular backend architecture and responsive frontend design principles.
-
----
-
-# ✨ Features
-
-## 👨‍🎓 Student Management
-
-- Add Student Records
-- Update Student Information
-- Delete Student Records
-- Search Students
-- Student Profile Management
-
----
-
-## 📅 Attendance Management
-
-- Record Daily Attendance
-- View Attendance History
-- Attendance Reports
-
----
-
-## 📝 Examination Management
-
-- Enter Examination Marks
-- Subject-wise Marks
-- Result Processing
-- Report Card Generation
-
----
-
-## 🔐 Authentication
-
-- Secure Login System
-- Protected Routes
-- Session Management
-
----
-
-## 📊 Dashboard
-
-- Student Statistics
-- Attendance Overview
-- Academic Reports
-- Easy Navigation
-
----
-
-# 🏗 System Architecture
-
-```
-            React Frontend
-                   │
-                   │
-             REST API
-                   │
-                   ▼
-          Express.js Backend
-                   │
-                   ▼
-              MongoDB Database
-```
-
----
-
-# 🛠 Tech Stack
-
-## Frontend
-
-- React
-- JavaScript
-- Tailwind CSS
-- React Router
-- Axios
-
----
-
-## Backend
-
-- Node.js
-- Express.js
-- MongoDB
-- Mongoose
-- REST APIs
-
----
-
-# 🚀 Technical Highlights
-
-✔ Full-Stack MERN Application
-
-✔ RESTful API Development
-
-✔ CRUD Operations
-
-✔ Authentication
-
-✔ Responsive User Interface
-
-✔ Modular Backend Architecture
-
-✔ MongoDB Integration
-
-✔ Form Validation
-
-✔ State Management
-
-✔ Responsive Dashboard
-
----
-
-# 📂 Project Structure
-
-```
-student-management-system/
-│
-├── client/
-│   ├── src/
-│   │   ├── components/
-│   │   ├── pages/
-│   │   ├── services/
-│   │   └── App.jsx
-│   │
-│   └── public/
-│
-├── server/
-│   ├── controllers/
-│   ├── routes/
-│   ├── models/
-│   ├── middleware/
-│   ├── config/
-│   └── server.js
-│
-└── README.md
-```
-
----
-
-# 📌 Core Modules
-
-### Student Module
-
-- Student Registration
-- Student Information Management
-- Student Search
-
-### Attendance Module
-
-- Daily Attendance
-- Attendance History
-- Attendance Reports
-
-### Examination Module
-
-- Marks Entry
-- Marks Management
-- Report Cards
-
-### Dashboard
-
-- Overview Statistics
-- Student Analytics
-
----
-
-# 💻 Installation
-
-Clone the repository
+### 1. Configure the API
 
 ```bash
-git clone https://github.com/DeepanshuAI/student-management-system.git
-```
-
-Navigate into the project
-
-```bash
-cd student-management-system
-```
-
-Install dependencies
-
-```bash
+cd backend
 npm install
 ```
 
-Start the backend
+Copy `.env.example` to `.env` and set `MONGO_URI` and a private `JWT_SECRET`. `PORT` defaults to `5000`; `NODE_ENV` is also read by the server. `CLIENT_ORIGIN` is documented in the example file but the current server uses a wildcard CORS origin, so restrict that setting in the server before a production deployment. Use your own local database and secret values; do not commit `.env`.
+
+Start the API:
 
 ```bash
-npm run server
+npm run dev
 ```
 
-Start the frontend
+The API health route is `http://localhost:5000/api/health`.
+
+### 2. Configure and start the frontend
+
+In a second terminal:
 
 ```bash
-npm start
+cd frontend
+npm install
 ```
 
----
+Create `frontend/.env.local` with the API base URL:
 
-# 📸 Screenshots
+```dotenv
+VITE_API_URL=http://localhost:5000/api
+```
 
-> Add screenshots here.
+Then run:
 
-- Login Page
-- Dashboard
-- Student List
-- Attendance Page
-- Marks Entry
-- Report Card
+```bash
+npm run dev
+```
 
----
+Vite serves the frontend at `http://localhost:3000`. The API client otherwise defaults to the hosted API URL in `frontend/src/api/studentApi.js`.
 
-# ⚡ Engineering Decisions
+## Build and checks
 
-This project was designed to demonstrate practical full-stack application development by separating frontend and backend responsibilities while implementing a clean REST API architecture.
+```bash
+cd frontend
+npm run build
+```
 
-Key design decisions include:
+The frontend package does not define a test or lint script. The backend package does not define a test script; `backend/test_attendance.js` is a standalone script rather than a configured test suite.
 
-- Modular folder organization for scalability.
-- RESTful APIs for communication between frontend and backend.
-- MongoDB for flexible student data storage.
-- Responsive UI for desktop and mobile devices.
-- Reusable React components to improve maintainability.
+## Data and deployment notes
 
----
+- The API models use MongoDB. JSON files under `backend/data/` are seed/example data; the app's main API routes use Mongoose models.
+- Uploaded files are written under `backend/uploads/`; deployments need persistent file storage if uploads must survive redeployments.
+- Configure the frontend's `VITE_API_URL` to point at the separately hosted API.
+- Use a unique secret and restrict production origins and database access for a real deployment.
 
-# 🎯 Learning Outcomes
+## Known limitations
 
-Through this project I gained hands-on experience with:
+- No automated test suite is configured in the package scripts.
+- The repository does not include a checked-in screenshot set.
+- The frontend can be built independently; a working end-to-end run also requires a configured API and MongoDB database.
 
-- MERN Stack Development
-- REST API Design
-- MongoDB Data Modeling
-- Express Routing
-- React Component Architecture
-- CRUD Operations
-- Authentication
-- State Management
-- Responsive UI Development
-- Client-Server Communication
+## Maintainer
 
----
-
-# 🚧 Future Improvements
-
-- Role-Based Access Control
-- Parent Portal
-- Teacher Dashboard
-- Timetable Management
-- Fee Management
-- Email Notifications
-- PDF Report Cards
-- Charts & Analytics
-- Docker Deployment
-- Unit & Integration Testing
-
----
-
-# 👨‍💻 Author
-
-**Deepanshu Yadav**
-
-- GitHub: https://github.com/DeepanshuAI
-- LinkedIn: https://linkedin.com/in/deepanshu-yadav-484a82270
-- Portfolio: https://portfolio-xi-ecru-y3h6r854d4.vercel.app
-
----
-
-## ⭐ If you found this project useful, consider giving it a star!
+Deepanshu Yadav · [GitHub](https://github.com/DeepanshuAI) · [LinkedIn](https://linkedin.com/in/deepanshu-yadav-484a82270) · [Portfolio](https://portfo1io-ashen.vercel.app/)
