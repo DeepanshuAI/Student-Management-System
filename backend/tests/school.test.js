@@ -229,11 +229,17 @@ describe('School Platform Transformation (Classes 1st–10th), 100 Demo Students
     assert.equal(statsRes.body.feeSummary.totalCollected, 0);
     assert.equal(statsRes.body.feeSummary.totalOutstanding, 500000);
 
-    // Block demo access in production environment
+    // Hosted deployments running NODE_ENV=production allow Demo Mode unless disabled or Live Razorpay is active
     process.env.NODE_ENV = 'production';
-    const prodBlocked = await request(app).get('/api/auth/demo/options');
-    assert.equal(prodBlocked.status, 403);
+    const prodAllowed = await request(app).get('/api/auth/demo/options');
+    assert.equal(prodAllowed.status, 200);
     process.env.NODE_ENV = 'test';
+
+    // Explicit DEMO_MODE=false disables demo portal access cleanly
+    process.env.DEMO_MODE = 'false';
+    const disabledDemo = await request(app).get('/api/auth/demo/options');
+    assert.equal(disabledDemo.status, 403);
+    process.env.DEMO_MODE = 'true';
 
     // Block demo access while Razorpay Live Mode is active
     process.env.RAZORPAY_MODE = 'live';

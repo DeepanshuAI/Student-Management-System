@@ -4,6 +4,7 @@ const User = require('../models/User');
 const Student = require('../models/Student');
 const { authenticateToken, JWT_SECRET } = require('../middleware/auth');
 const { getDemoModeStatus } = require('../utils/schoolConfig');
+const { ensureDemoDataReady } = require('../scripts/seedDemoData');
 
 const router = express.Router();
 
@@ -29,6 +30,10 @@ router.get('/demo/options', async (req, res) => {
         success: false,
         message: status.blockReasons.join(' ') || 'Demo mode is disabled.',
       });
+    }
+
+    if (process.env.NODE_ENV !== 'test') {
+      await ensureDemoDataReady({ quiet: true });
     }
 
     const demoUsers = await User.find({ isDemo: true, status: { $ne: 'Inactive' } })
@@ -118,6 +123,10 @@ router.post('/demo-login', async (req, res) => {
         success: false,
         message: status.blockReasons.join(' ') || 'Credential-free demo access is disabled.',
       });
+    }
+
+    if (process.env.NODE_ENV !== 'test') {
+      await ensureDemoDataReady({ quiet: true });
     }
 
     const { portal, personaType, userId } = req.body;

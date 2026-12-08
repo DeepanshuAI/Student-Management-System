@@ -19,7 +19,7 @@ const Invoice = require('./models/Invoice');
 const Payment = require('./models/Payment');
 const Attendance = require('./models/Attendance');
 const { getEffectiveMongoUri } = require('./utils/schoolConfig');
-const { seedDemoDataset } = require('./scripts/seedDemoData');
+const { seedDemoDataset, ensureDemoDataReady } = require('./scripts/seedDemoData');
 
 const PORT = process.env.PORT || 5000;
 
@@ -29,6 +29,7 @@ async function start() {
 
   if (configuredUri) {
     await mongoose.connect(configuredUri);
+    await ensureDemoDataReady({ quiet: false });
     console.log(`Connected to configured MongoDB (${mongoose.connection.host})`);
   } else {
     memoryServer = await MongoMemoryServer.create();

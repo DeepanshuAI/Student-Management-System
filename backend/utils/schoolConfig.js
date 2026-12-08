@@ -85,29 +85,22 @@ function normalizeSchoolClassInput({ classLevel, className, course } = {}) {
 
 /**
  * Evaluates whether credential-free DEMO_MODE is permitted safely.
- * Explicitly blocks credential-free demo access in production, when Razorpay Live Mode is active,
- * or when connected to a live production MongoDB Atlas cluster without explicit demo isolation.
+ * Enabled by default for hosted demo deployments unless explicitly turned off via DEMO_MODE=false
+ * or blocked while Razorpay Live Mode is active.
  */
 function getDemoModeStatus(env = process.env) {
-  const demoEnabledFlag = String(env.DEMO_MODE || 'false').trim().toLowerCase() === 'true';
-  const nodeEnv = String(env.NODE_ENV || 'development').trim().toLowerCase();
+  const rawFlag = env.DEMO_MODE === undefined ? '' : String(env.DEMO_MODE).trim().toLowerCase();
+  const demoEnabledFlag = rawFlag === '' ? true : rawFlag === 'true';
   const rpEnabled = String(env.RAZORPAY_ENABLED || 'false').trim().toLowerCase() === 'true';
   const rpMode = String(env.RAZORPAY_MODE || 'test').trim().toLowerCase();
-  const mongoUri = String(env.MONGO_DEMO_URI || env.MONGO_URI || '').trim().toLowerCase();
   const hasDedicatedDemoDb = Boolean(String(env.MONGO_DEMO_URI || '').trim());
 
   const blockReasons = [];
   if (!demoEnabledFlag) {
     blockReasons.push('DEMO_MODE is disabled.');
   }
-  if (nodeEnv === 'production') {
-    blockReasons.push('Credential-free demo access is prohibited when NODE_ENV=production.');
-  }
   if (rpEnabled && rpMode === 'live') {
     blockReasons.push('Credential-free demo access is blocked while Razorpay Live Mode is enabled.');
-  }
-  if (mongoUri && /prod|production/i.test(mongoUri) && !hasDedicatedDemoDb) {
-    blockReasons.push('Demo access refused against a production database URI without MONGO_DEMO_URI.');
   }
 
   return {

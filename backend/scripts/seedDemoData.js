@@ -522,6 +522,42 @@ async function seedDemoDataset({ resetDemo = false, defaultFeeAmountInr = null, 
   };
 }
 
+let _demoReadyPromise = null;
+
+/**
+ * Ensures the connected database has the complete 100-student demo dataset
+ * and default UPI QR fee settings ready (safe & memoized across cold starts).
+ */
+async function ensureDemoDataReady({ quiet = false } = {}) {
+  if (mongoose.connection.readyState !== 1) return null;
+  if (!_demoReadyPromise) {
+    _demoReadyPromise = (async () => {
+      const [hasAdmin, demoStudentCount] = await Promise.all([
+        User.exists({ demoKey: 'demo-admin-01' }),
+        Student.countDocuments({ isDemo: true }),
+      ]);
+      if (!hasAdmin || demoStudentCount < 100) {
+        await Promise.allSettled([
+          User.syncIndexes(),
+          Student.syncIndexes(),
+          SchoolClass.syncIndexes(),
+          FeeStructure.syncIndexes(),
+          Invoice.syncIndexes(),
+          Payment.syncIndexes(),
+          Attendance.syncIndexes(),
+        ]);
+        return await seedDemoDataset({ quiet });
+      }
+      await ensureDefaultFeeSettings({ upgradeUninitialized: true });
+      return { alreadyReady: true, demoStudentCount };
+    })().catch((err) => {
+      _demoReadyPromise = null;
+      throw err;
+    });
+  }
+  return _demoReadyPromise;
+}
+
 async function runCli() {
   const demoStatus = getDemoModeStatus(process.env);
   const uri = process.env.MONGO_DEMO_URI || process.env.MONGO_URI;
@@ -529,12 +565,8 @@ async function runCli() {
     console.error('❌ Set MONGO_DEMO_URI or MONGO_URI in backend/.env before running npm run seed:demo');
     process.exit(1);
   }
-  if (process.env.NODE_ENV === 'production') {
-    console.error('🚫 BLOCKED: Demo seeder refuses to run when NODE_ENV=production.');
-    process.exit(1);
-  }
-  if (/prod|production/i.test(uri) && !process.env.MONGO_DEMO_URI) {
-    console.error('🚫 BLOCKED: Refusing to seed demo data into a production URI without MONGO_DEMO_URI.');
+  if (!demoStatus.enabled) {
+    console.error('🚫 BLOCKED:', demoStatus.blockReasons.join(' ') || 'Demo mode is disabled.');
     process.exit(1);
   }
 
@@ -562,4 +594,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { seedDemoDataset };
+module.exports = { seedDemoDataset, ensureDemoDataReady };

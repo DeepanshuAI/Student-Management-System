@@ -8,6 +8,8 @@ const path = require('path');
 
 const connectDB = require('./config/db');
 const { notFound, errorHandler } = require('./middleware/errorHandler');
+const { getDemoModeStatus } = require('./utils/schoolConfig');
+const { ensureDemoDataReady } = require('./scripts/seedDemoData');
 
 // Route imports
 const authRoutes = require('./routes/auth');
@@ -20,16 +22,29 @@ const razorpayController = require('./controllers/razorpayController');
 
 // ── App Setup ─────────────────────────────────────────────────────────────────
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 const isDev = process.env.NODE_ENV !== 'production';
 
 // ── Connect MongoDB (skip automatic connection when imported in tests) ────────
 if (require.main === module) {
-  connectDB();
+  connectDB().then(async () => {
+    try {
+      if (getDemoModeStatus(process.env).enabled) {
+        await ensureDemoDataReady({ quiet: false });
+      }
+    } catch (err) {
+      console.error('⚠️ Demo startup initialization warning:', err.message);
+    }
+  });
 }
 
 // ── Security Headers (Helmet) ─────────────────────────────────────────────────
-app.use(helmet());
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
 // Allow all origins — security is handled via JWT authentication
@@ -50,7 +65,7 @@ app.use(morgan(isDev ? 'dev' : 'combined'));
 // ── Rate Limiting ─────────────────────────────────────────────────────────────
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: isDev ? 1000 : 100,  // Relaxed in dev, strict in production
+  max: isDev ? 1000 : 500,  // Sufficient headroom for hosted SPA views
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'Too many requests. Please try again later.' },
