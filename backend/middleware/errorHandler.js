@@ -57,6 +57,15 @@ const errorHandler = (err, req, res, next) => {
     return res.status(statusCode).json({ success: false, message });
   }
 
+  // Multer File Upload Errors
+  if (err.name === 'MulterError') {
+    statusCode = 400;
+    message = err.code === 'LIMIT_FILE_SIZE'
+      ? 'Uploaded file exceeds the 5 MB size limit.'
+      : err.message;
+    return res.status(statusCode).json({ success: false, message });
+  }
+
   // Default response
   res.status(statusCode).json({
     success: false,

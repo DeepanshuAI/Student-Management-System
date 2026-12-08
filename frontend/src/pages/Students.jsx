@@ -1,64 +1,83 @@
 import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { studentApi } from '../api/studentApi';
+import { useAuth } from '../context/AuthContext';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { SCHOOL_CLASSES, SCHOOL_SECTIONS, formatSchoolClassLabel, DEFAULT_ACADEMIC_YEAR } from '../utils/schoolClasses';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Badge } from '../components/ui/badge';
-import { motion } from 'framer-motion';
-import { 
-  Search, ArrowUpDown, ChevronUp, ChevronDown, 
-  Eye, Edit, Trash2, UserPlus, Filter, X, Loader2 
+import {
+  Search,
+  ArrowUpDown,
+  ChevronUp,
+  ChevronDown,
+  Eye,
+  Edit,
+  Trash2,
+  UserPlus,
+  Filter,
+  X,
+  Upload,
+  Loader2,
 } from 'lucide-react';
-
-const COURSES = [
-  'All Courses',
-  'B.Sc B.Ed Computer Science',
-  'B.Sc B.Ed Mathematics',
-  'B.A B.Ed Hindi',
-  'B.A B.Ed English',
-  'B.A B.Ed Social Science'
-];
 
 const Students = ({ addToast }) => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  const isTeacher = user?.role === 'teacher';
+
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
-  const [search, setSearch] = useState('');
-  const [course, setCourse] = useState('all');
-  const [year, setYear] = useState('all');
-  const [sortBy, setSortBy] = useState('createdAt');
-  const [sortOrder, setSortOrder] = useState('desc');
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [debouncedSearch, setDebouncedSearch] = useState('');
 
-  // Debounce search
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [className, setClassName] = useState('all');
+  const [section, setSection] = useState('all');
+  const [academicYear, setAcademicYear] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [sortBy, setSortBy] = useState('classLevel');
+  const [sortOrder, setSortOrder] = useState('asc');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+
+  // Bulk import modal state (Admin only)
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkCsvText, setBulkCsvText] = useState('');
+  const [bulkImporting, setBulkImporting] = useState(false);
+
+  const selectableClasses = isTeacher && user?.assignedClasses?.length
+    ? SCHOOL_CLASSES.filter((c) => user.assignedClasses.includes(c.name))
+    : SCHOOL_CLASSES;
+
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(search), 400);
+    const timer = setTimeout(() => setDebouncedSearch(search), 350);
     return () => clearTimeout(timer);
   }, [search]);
 
   useEffect(() => {
     fetchStudents();
-  }, [debouncedSearch, course, year, sortBy, sortOrder, currentPage]);
+  }, [debouncedSearch, className, section, academicYear, statusFilter, sortBy, sortOrder, currentPage]);
 
   const fetchStudents = async () => {
     setLoading(true);
     try {
-      const params = { page: currentPage, limit: 10, sortBy, sortOrder };
+      const params = { page: currentPage, limit: 15, sortBy, sortOrder };
       if (debouncedSearch) params.search = debouncedSearch;
-      if (course !== 'all') params.course = course;
-      if (year !== 'all') params.year = year;
+      if (className !== 'all') params.className = className;
+      if (section !== 'all') params.section = section;
+      if (academicYear !== 'all') params.academicYear = academicYear;
+      if (statusFilter !== 'all') params.status = statusFilter;
 
       const res = await studentApi.getAll(params);
-      setStudents(res.data.students);
-      setTotal(res.data.total);
-      setTotalPages(res.data.totalPages);
+      setStudents(res.data.students || []);
+      setTotal(res.data.total || 0);
+      setTotalPages(res.data.totalPages || 1);
     } catch (err) {
-      addToast('Failed to load students', 'error');
+      addToast(err.response?.data?.message || 'Failed to load students', 'error');
     } finally {
       setLoading(false);
     }
@@ -76,162 +95,300 @@ const Students = ({ addToast }) => {
 
   const handleDelete = async () => {
     try {
-      await studentApi.delete(deleteTarget);
-      addToast('Student deleted successfully', 'success');
+      const res = await studentApi.delete(deleteTarget);
+      addToast(res.data?.message || 'Student record updated', 'success');
       setDeleteTarget(null);
       fetchStudents();
     } catch (err) {
-      addToast('Failed to delete student', 'error');
+      addToast(err.response?.data?.message || 'Failed to delete student', 'error');
       setDeleteTarget(null);
     }
   };
 
-  const SortIcon = ({ field }) => {
-    if (sortBy !== field) return <ArrowUpDown size={14} className="ml-1 text-muted-foreground/50" />;
-    return sortOrder === 'asc' ? <ChevronUp size={14} className="ml-1 text-primary" /> : <ChevronDown size={14} className="ml-1 text-primary" />;
+  const handleBulkImport = async (e) => {
+    e.preventDefault();
+    const lines = bulkCsvText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) {
+      return addToast('Enter at least one student CSV line', 'error');
+    }
+
+    // Format: fullName,email,phone,className,section,rollNumber,gender,guardianName,guardianPhone
+    const parsedRows = lines
+      .filter((l) => !l.toLowerCase().startsWith('fullname,'))
+      .map((line) => {
+        const [fullName, email, phone, cls, sec = 'A', roll = '1', gender = 'Male', guardianName = '', guardianPhone = ''] = line
+          .split(',')
+          .map((c) => c.trim());
+        return {
+          fullName,
+          email,
+          phone,
+          className: cls,
+          section: sec,
+          rollNumber: Number(roll) || 1,
+          gender,
+          age: 10,
+          address: 'School Campus',
+          academicYear: DEFAULT_ACADEMIC_YEAR,
+          admissionDate: new Date().toISOString().split('T')[0],
+          guardianName,
+          guardianPhone,
+        };
+      });
+
+    setBulkImporting(true);
+    try {
+      const res = await studentApi.bulkImport(parsedRows);
+      addToast(res.data?.message || 'Bulk import complete', 'success');
+      setBulkOpen(false);
+      setBulkCsvText('');
+      fetchStudents();
+    } catch (err) {
+      addToast(err.response?.data?.message || 'Bulk import failed', 'error');
+    } finally {
+      setBulkImporting(false);
+    }
   };
 
-  const years = ['all', ...Array.from({ length: 6 }, (_, i) => (new Date().getFullYear() - i).toString())];
+  const SortIcon = ({ field }) => {
+    if (sortBy !== field) return <ArrowUpDown size={13} className="ml-1 text-muted-foreground/50" />;
+    return sortOrder === 'asc'
+      ? <ChevronUp size={13} className="ml-1 text-primary" />
+      : <ChevronDown size={13} className="ml-1 text-primary" />;
+  };
 
   return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6 pb-6">
+    <div className="space-y-6 pb-8">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pt-2">
         <div className="space-y-1">
-          <h2 className="text-4xl font-display font-bold tracking-tight text-foreground">Students Roster</h2>
-          <p className="text-muted-foreground mt-1 text-sm font-medium">{total} student{total !== 1 ? 's' : ''} total in the system</p>
+          <h2 className="text-3xl sm:text-4xl font-display font-bold tracking-tight text-foreground">
+            Students Directory
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {total} student{total === 1 ? '' : 's'} matching current filters {isTeacher ? '(scoped to your assigned classes)' : ''}.
+          </p>
         </div>
-        <Link to="/students/add">
-          <Button className="bg-primary hover:bg-primary/90 text-primary-foreground shadow-glow"><UserPlus className="mr-2 h-4 w-4" /> Add Student</Button>
-        </Link>
+        {isAdmin && (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setBulkOpen(true)}>
+              <Upload className="mr-2 h-4 w-4" /> Bulk Import
+            </Button>
+            <Link to="/students/add">
+              <Button>
+                <UserPlus className="mr-2 h-4 w-4" /> Admit Student
+              </Button>
+            </Link>
+          </div>
+        )}
       </div>
 
       {/* Filters */}
-      <div className="flex flex-col sm:flex-row gap-4 p-4 glass-card rounded-2xl shadow-soft">
-        <div className="relative flex-1">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+      <div className="grid sm:grid-cols-2 lg:grid-cols-6 gap-3 p-4 glass-card rounded-2xl shadow-soft">
+        <div className="relative lg:col-span-2">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Search by name, ID or email..."
+            placeholder="Search name, admission #, or guardian..."
             value={search}
-            onChange={(e) => { setSearch(e.target.value); setCurrentPage(1); }}
-            className="pl-10 h-11 bg-muted/30 border-border/60 hover:bg-muted/50 rounded-xl transition-all focus-visible:ring-primary/40 focus-visible:border-primary focus-visible:bg-background"
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="pl-9 pr-8"
           />
           {search && (
-            <button 
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground bg-muted p-1 rounded-full transition-colors"
-              onClick={() => { setSearch(''); setCurrentPage(1); }}
+            <button
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              onClick={() => {
+                setSearch('');
+                setCurrentPage(1);
+              }}
             >
               <X className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
-        <div className="flex gap-3 sm:gap-4 w-full sm:w-auto">
-          <div className="relative flex-1 sm:w-[180px]">
-            <Filter className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-primary pointer-events-none" />
-            <select
-              className="flex h-11 w-full appearance-none rounded-xl border border-border/60 bg-card text-card-foreground hover:bg-muted pl-10 pr-8 py-2 text-sm ring-offset-background transition-all focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary font-medium"
-              value={course}
-              onChange={(e) => { setCourse(e.target.value); setCurrentPage(1); }}
-            >
-              <option value="all">All Courses</option>
-              {COURSES.slice(1).map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-            <ChevronDown className="absolute right-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-          </div>
-          <div className="relative">
-            <select
-              className="flex h-11 w-[130px] appearance-none rounded-xl border border-border/60 bg-card text-card-foreground hover:bg-muted px-4 pr-8 py-2 text-sm ring-offset-background transition-all focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary font-medium"
-              value={year}
-              onChange={(e) => { setYear(e.target.value); setCurrentPage(1); }}
-            >
-              {years.map((y) => (
-                <option key={y} value={y}>{y === 'all' ? 'All Years' : y}</option>
-              ))}
-            </select>
-            <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-          </div>
+
+        <div className="relative">
+          <Filter className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-primary pointer-events-none" />
+          <select
+            className="h-10 w-full rounded-md border border-input bg-card pl-8 pr-3 text-sm"
+            value={className}
+            onChange={(e) => {
+              setClassName(e.target.value);
+              setCurrentPage(1);
+            }}
+          >
+            <option value="all">{isTeacher ? 'All Assigned Classes' : 'All Classes (1st–10th)'}</option>
+            {selectableClasses.map((c) => (
+              <option key={c.name} value={c.name}>{c.label}</option>
+            ))}
+          </select>
         </div>
+
+        <select
+          className="h-10 rounded-md border border-input bg-card px-3 text-sm"
+          value={section}
+          onChange={(e) => {
+            setSection(e.target.value);
+            setCurrentPage(1);
+          }}
+        >
+          <option value="all">All Sections</option>
+          {SCHOOL_SECTIONS.map((sec) => (
+            <option key={sec} value={sec}>Section {sec}</option>
+          ))}
+        </select>
+
+        <select
+          className="h-10 rounded-md border border-input bg-card px-3 text-sm"
+          value={academicYear}
+          onChange={(e) => {
+            setAcademicYear(e.target.value);
+            setCurrentPage(1);
+          }}
+        >
+          <option value="all">All Academic Years</option>
+          <option value="2026-2027">2026-2027</option>
+          <option value="2025-2026">2025-2026</option>
+        </select>
+
+        <select
+          className="h-10 rounded-md border border-input bg-card px-3 text-sm"
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setCurrentPage(1);
+          }}
+        >
+          <option value="all">All Statuses</option>
+          <option value="Active">Active</option>
+          <option value="Inactive">Inactive</option>
+          <option value="Transferred">Transferred</option>
+        </select>
       </div>
 
-      {/* Table */}
+      {/* Students Table */}
       <div className="glass-card rounded-2xl shadow-soft overflow-hidden border-border/50">
         {loading ? (
-          <div className="flex flex-col items-center justify-center h-[400px] gap-4">
-            <div className="relative">
-              <div className="h-12 w-12 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />
-              <div className="absolute inset-0 h-12 w-12 rounded-full blur-md bg-primary/20" />
-            </div>
-            <p className="text-muted-foreground text-sm font-medium animate-pulse">Loading directory...</p>
+          <div className="flex flex-col items-center justify-center h-64 gap-3 text-muted-foreground">
+            <Loader2 className="h-7 w-7 animate-spin text-primary" /> Loading student directory...
           </div>
         ) : students.length === 0 ? (
-          <div className="flex flex-col items-center justify-center p-16 text-center">
-            <div className="rounded-full bg-primary/10 p-6 mb-4 shadow-glow-sm">
-              <Search className="h-10 w-10 text-primary" />
-            </div>
-            <h3 className="text-xl font-display font-bold">No students found</h3>
-            <p className="text-muted-foreground mb-6 mt-2 max-w-sm">We couldn't find anyone matching your current search and filters.</p>
-            <Button variant="outline" className="border-border/60 hover:bg-muted/50" onClick={() => {setSearch(''); setCourse('all'); setYear('all');}}>Clear Filtering</Button>
+          <div className="flex flex-col items-center justify-center p-14 text-center space-y-3">
+            <Search className="h-9 w-9 text-muted-foreground/60" />
+            <h3 className="text-lg font-display font-bold">No students found</h3>
+            <p className="text-sm text-muted-foreground">Adjust search or class/section filters.</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSearch('');
+                setClassName('all');
+                setSection('all');
+                setAcademicYear('all');
+                setStatusFilter('all');
+              }}
+            >
+              Reset Filters
+            </Button>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left border-collapse">
-              <thead className="text-xs text-muted-foreground uppercase bg-muted/20 border-b border-border/50">
+              <thead className="text-xs text-muted-foreground uppercase bg-muted/30 border-b">
                 <tr>
-                  <th className="px-6 py-4 font-semibold tracking-wider transition-colors hover:text-primary cursor-pointer select-none" onClick={() => handleSort('studentId')}>
-                    <div className="flex items-center">ID <SortIcon field="studentId" /></div>
+                  <th className="px-4 py-3.5 font-semibold cursor-pointer" onClick={() => handleSort('admissionNumber')}>
+                    <div className="flex items-center">Admission # <SortIcon field="admissionNumber" /></div>
                   </th>
-                  <th className="px-6 py-4 font-semibold tracking-wider transition-colors hover:text-primary cursor-pointer select-none" onClick={() => handleSort('fullName')}>
+                  <th className="px-4 py-3.5 font-semibold cursor-pointer" onClick={() => handleSort('fullName')}>
                     <div className="flex items-center">Student Name <SortIcon field="fullName" /></div>
                   </th>
-                  <th className="px-6 py-4 font-semibold tracking-wider transition-colors hover:text-primary cursor-pointer select-none" onClick={() => handleSort('course')}>
-                    <div className="flex items-center">Course Program <SortIcon field="course" /></div>
+                  <th className="px-4 py-3.5 font-semibold cursor-pointer" onClick={() => handleSort('classLevel')}>
+                    <div className="flex items-center">Class &amp; Sec <SortIcon field="classLevel" /></div>
                   </th>
-                  <th className="px-6 py-4 font-semibold tracking-wider">Contact Info</th>
-                  <th className="px-6 py-4 font-semibold tracking-wider transition-colors hover:text-primary cursor-pointer select-none" onClick={() => handleSort('enrollmentDate')}>
-                    <div className="flex items-center">Enrolled <SortIcon field="enrollmentDate" /></div>
+                  <th className="px-4 py-3.5 font-semibold cursor-pointer" onClick={() => handleSort('rollNumber')}>
+                    <div className="flex items-center">Roll # <SortIcon field="rollNumber" /></div>
                   </th>
-                  <th className="px-6 py-4 font-semibold tracking-wider text-right">Actions</th>
+                  <th className="px-4 py-3.5 font-semibold">Guardian Contact</th>
+                  <th className="px-4 py-3.5 font-semibold">Status</th>
+                  <th className="px-4 py-3.5 font-semibold text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/50">
                 {students.map((student) => (
-                  <tr key={student._id} className="bg-transparent hover:bg-muted/20 transition-colors group">
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-md bg-secondary/50 text-secondary-foreground border border-border/50">{student.studentId}</span>
+                  <tr key={student._id} className="hover:bg-muted/20 transition-colors">
+                    <td className="px-4 py-3 whitespace-nowrap font-mono text-xs font-semibold">
+                      {student.admissionNumber || student.studentId}
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-violet text-white font-bold shadow-glow-sm">
-                          {student.fullName[0].toUpperCase()}
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-violet text-white font-bold text-xs">
+                          {student.fullName?.[0]?.toUpperCase()}
                         </div>
-                        <span className="font-medium text-foreground group-hover:text-primary transition-colors">{student.fullName}</span>
+                        <div>
+                          <div className="font-medium text-foreground">{student.fullName}</div>
+                          <div className="text-[11px] text-muted-foreground">{student.email}</div>
+                        </div>
                       </div>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20">{student.course}</Badge>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <Badge variant="outline" className="font-medium">
+                        {formatSchoolClassLabel(student)}
+                      </Badge>
                     </td>
-                    <td className="px-6 py-4">
-                      <div className="flex flex-col space-y-1">
-                        <span className="text-foreground font-medium">{student.email}</span>
-                        <span className="text-muted-foreground text-xs">{student.phone}</span>
-                      </div>
+                    <td className="px-4 py-3 font-mono text-xs">{student.rollNumber || '—'}</td>
+                    <td className="px-4 py-3 text-xs">
+                      <div className="font-medium">{student.guardianName || '—'}</div>
+                      <div className="text-muted-foreground">{student.guardianPhone || student.phone}</div>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-muted-foreground font-medium">
-                      {new Date(student.enrollmentDate).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+                    <td className="px-4 py-3">
+                      <Badge
+                        variant="outline"
+                        className={
+                          student.status === 'Active'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
+                            : 'bg-muted text-muted-foreground'
+                        }
+                      >
+                        {student.status || 'Active'}
+                      </Badge>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-right text-muted-foreground">
-                      <div className="flex justify-end gap-1 opacity-60 group-hover:opacity-100 transition-opacity">
-                        <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg hover:text-blue-500 hover:bg-blue-500/10" onClick={() => navigate(`/students/${student._id}`)} title="View Detail">
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8"
+                          onClick={() => navigate(`/students/${student._id}`)}
+                          title="View Profile"
+                        >
                           <Eye className="h-4 w-4" />
-                          <span className="sr-only">View</span>
                         </Button>
-                        <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg hover:text-amber-500 hover:bg-amber-500/10" onClick={() => navigate(`/students/${student._id}/edit`)} title="Edit Student">
-                          <Edit className="h-4 w-4" />
-                          <span className="sr-only">Edit</span>
-                        </Button>
-                        <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg hover:text-red-500 hover:bg-red-500/10" onClick={() => setDeleteTarget(student._id)} title="Delete Student">
-                          <Trash2 className="h-4 w-4" />
-                          <span className="sr-only">Delete</span>
-                        </Button>
+                        {isAdmin && (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => navigate(`/students/${student._id}/edit`)}
+                              title="Edit Student"
+                            >
+                              <Edit className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8 text-destructive hover:text-destructive"
+                              onClick={() => setDeleteTarget(student._id)}
+                              title="Deactivate / Delete Student"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -241,30 +398,16 @@ const Students = ({ addToast }) => {
           </div>
         )}
 
-        {/* Pagination Footer */}
         {!loading && totalPages > 1 && (
           <div className="flex items-center justify-between px-6 py-3 border-t bg-muted/20">
-            <p className="text-sm text-muted-foreground hidden sm:block">
-              Showing page <span className="font-medium text-foreground">{currentPage}</span> of <span className="font-medium text-foreground">{totalPages}</span>
+            <p className="text-xs text-muted-foreground">
+              Page {currentPage} of {totalPages}
             </p>
-            <div className="flex gap-1 ml-auto">
-              <Button variant="outline" size="sm" disabled={currentPage === 1} onClick={() => setCurrentPage(p => p - 1)}>
-                Previous
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" disabled={currentPage <= 1} onClick={() => setCurrentPage((p) => p - 1)}>
+                Prev
               </Button>
-              <div className="hidden sm:flex gap-1 mx-2">
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-                  <Button 
-                    key={p} 
-                    variant={p === currentPage ? "default" : "outline"}
-                    size="sm"
-                    className="w-9"
-                    onClick={() => setCurrentPage(p)}
-                  >
-                    {p}
-                  </Button>
-                ))}
-              </div>
-              <Button variant="outline" size="sm" disabled={currentPage === totalPages} onClick={() => setCurrentPage(p => p + 1)}>
+              <Button variant="outline" size="sm" disabled={currentPage >= totalPages} onClick={() => setCurrentPage((p) => p + 1)}>
                 Next
               </Button>
             </div>
@@ -274,12 +417,48 @@ const Students = ({ addToast }) => {
 
       <ConfirmDialog
         isOpen={!!deleteTarget}
-        title="Delete Student Record"
-        message="Are you absolutely sure you want to permanently delete this student from the database? This action cannot be undone."
+        title="Remove / Deactivate Student"
+        message="Students with existing fee invoices are safely deactivated (status: Inactive) to preserve audit records; otherwise the record is removed."
         onConfirm={handleDelete}
         onCancel={() => setDeleteTarget(null)}
       />
-    </motion.div>
+
+      {bulkOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-xl rounded-2xl border bg-card shadow-2xl">
+            <div className="flex items-center justify-between px-6 py-4 border-b">
+              <div>
+                <h3 className="text-lg font-display font-bold">Bulk Student Import</h3>
+                <p className="text-xs text-muted-foreground">
+                  Paste CSV rows: fullName,email,phone,className(1st-10th),section,rollNumber,gender,guardianName,guardianPhone
+                </p>
+              </div>
+              <Button variant="ghost" size="icon" onClick={() => setBulkOpen(false)}>
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <form onSubmit={handleBulkImport} className="p-6 space-y-4">
+              <textarea
+                rows={7}
+                value={bulkCsvText}
+                onChange={(e) => setBulkCsvText(e.target.value)}
+                placeholder={'fullName,email,phone,className,section,rollNumber,gender,guardianName,guardianPhone\nRiya Sharma,riya.new@example.test,+91 9000012345,4th,A,11,Female,Rajesh Sharma,+91 9000099999'}
+                className="w-full rounded-xl border bg-background p-3 font-mono text-xs"
+              />
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setBulkOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={bulkImporting}>
+                  {bulkImporting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
+                  Import Students
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
   );
 };
 

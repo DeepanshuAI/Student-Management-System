@@ -23,6 +23,15 @@ const User = require('./models/User');
 const Student = require('./models/Student');
 const Attendance = require('./models/Attendance');
 const Grade = require('./models/Grade');
+const Counter = require('./models/Counter');
+const FeeStructure = require('./models/FeeStructure');
+const Invoice = require('./models/Invoice');
+const Payment = require('./models/Payment');
+const FeeSettings = require('./models/FeeSettings');
+const PaymentEvidence = require('./models/PaymentEvidence');
+const FeeAuditLog = require('./models/FeeAuditLog');
+const Notification = require('./models/Notification');
+const { ensureDefaultFeeSettings } = require('./utils/feeHelpers');
 
 const MONGO_URI = process.env.MONGO_URI;
 if (!MONGO_URI) {
@@ -92,6 +101,14 @@ const seed = async () => {
       Student.deleteMany({}),
       Attendance.deleteMany({}),
       Grade.deleteMany({}),
+      Counter.deleteMany({}),
+      FeeStructure.deleteMany({}),
+      Invoice.deleteMany({}),
+      Payment.deleteMany({}),
+      FeeSettings.deleteMany({}),
+      PaymentEvidence.deleteMany({}),
+      FeeAuditLog.deleteMany({}),
+      Notification.deleteMany({}),
     ]);
     console.log('   ✓ All collections cleared');
 
@@ -154,6 +171,79 @@ const seed = async () => {
     await Grade.insertMany(gradeData, { ordered: false });
     console.log(`   ✓ Created ${gradeData.length} grade records (${SUBJECTS.length} subjects × ${createdStudents.length} students)`);
 
+    // ── Seed Parent & Student Portal Accounts ───────────────────────────────
+    const adminUser = createdUsers.find((u) => u.role === 'admin');
+    const portalUsers = await User.create([
+      {
+        name: 'Rajesh Sharma (Parent)',
+        email: 'parent@stuman.com',
+        password: 'password123',
+        role: 'parent',
+        phone: '+91 9876543211',
+        linkedStudentIds: [createdStudents[0]._id, createdStudents[1]._id],
+      },
+      {
+        name: createdStudents[0].fullName,
+        email: 'student@stuman.com',
+        password: 'password123',
+        role: 'student',
+        phone: createdStudents[0].phone,
+        linkedStudentIds: [createdStudents[0]._id],
+      },
+    ]);
+    portalUsers.forEach((u) => console.log(`   ✓ ${u.role.padEnd(8)} → ${u.email}`));
+
+    // ── Seed Default Fee Settings & Sample Fee Structure ────────────────────
+    await ensureDefaultFeeSettings({
+      uploadedBy: adminUser._id,
+      schoolName: 'StuManSys — Student Management System',
+      schoolAddress: 'Port Blair, Andaman & Nicobar Islands',
+      schoolPhone: '+91-3192-232000',
+      schoolEmail: 'accounts@stuman.edu',
+      upgradeUninitialized: true,
+    });
+
+    const csStructure = await FeeStructure.create({
+      name: 'Annual Academic Fee 2026-27',
+      description: 'Tuition, Laboratory, and Examination fee package',
+      academicYear: '2026-2027',
+      applicableClasses: ['B.Sc B.Ed Computer Science', 'B.Sc B.Ed Mathematics'],
+      feeComponents: [
+        { name: 'Tuition Fee', amount: 12000 },
+        { name: 'Laboratory Fee', amount: 2500 },
+        { name: 'Examination Fee', amount: 1500 },
+      ],
+      totalAmount: 16000,
+      paymentSchedule: 'Annual',
+      dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      isActive: true,
+      createdBy: adminUser._id,
+    });
+
+    // Generate sample invoices for the first 3 CS/Math students
+    for (let i = 0; i < 3; i += 1) {
+      const st = createdStudents[i];
+      const seq = await Counter.getNextSequence(`invoice-${year}`);
+      await Invoice.create({
+        invoiceNumber: `INV-${year}-${String(seq).padStart(5, '0')}`,
+        studentId: st._id,
+        feeStructureId: csStructure._id,
+        title: csStructure.name,
+        description: csStructure.description,
+        academicYear: csStructure.academicYear,
+        billingPeriod: 'Annual',
+        feeComponents: csStructure.feeComponents,
+        totalAmount: csStructure.totalAmount,
+        discountAmount: 0,
+        paidAmount: 0,
+        balanceAmount: csStructure.totalAmount,
+        dueDate: csStructure.dueDate,
+        status: 'Unpaid',
+        createdBy: adminUser._id,
+      });
+    }
+    console.log('   ✓ Created default FeeSettings, sample FeeStructure, and 3 sample Invoices');
+
     // ── Done ────────────────────────────────────────────────────────────────
     console.log('');
     console.log('╔═══════════════════════════════════════════════╗');
@@ -162,6 +252,8 @@ const seed = async () => {
     console.log('║  🔐 Login Credentials:                         ║');
     console.log('║     Admin   → admin@stuman.com / password123  ║');
     console.log('║     Teacher → teacher@stuman.com / password123 ║');
+    console.log('║     Parent  → parent@stuman.com / password123 ║');
+    console.log('║     Student → student@stuman.com / password123║');
     console.log('╚═══════════════════════════════════════════════╝');
     console.log('');
 

@@ -14,14 +14,19 @@ const authRoutes = require('./routes/auth');
 const studentRoutes = require('./routes/students');
 const attendanceRoutes = require('./routes/attendance');
 const gradesRoutes = require('./routes/grades');
+const feeRoutes = require('./routes/fees');
+const schoolRoutes = require('./routes/school');
+const razorpayController = require('./controllers/razorpayController');
 
 // ── App Setup ─────────────────────────────────────────────────────────────────
 const app = express();
 const PORT = process.env.PORT || 5000;
 const isDev = process.env.NODE_ENV !== 'production';
 
-// ── Connect MongoDB ───────────────────────────────────────────────────────────
-connectDB();
+// ── Connect MongoDB (skip automatic connection when imported in tests) ────────
+if (require.main === module) {
+  connectDB();
+}
 
 // ── Security Headers (Helmet) ─────────────────────────────────────────────────
 app.use(helmet());
@@ -60,6 +65,13 @@ const authLimiter = rateLimit({
 app.use('/api', limiter);
 app.use('/api/auth/login', authLimiter);
 
+// ── Razorpay Raw-Body Webhook Route (MUST come before express.json) ───────────
+app.post(
+  '/api/fees/razorpay/webhook',
+  express.raw({ type: 'application/json', limit: '2mb' }),
+  razorpayController.handleWebhook
+);
+
 // ── Body Parsers ──────────────────────────────────────────────────────────────
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -72,6 +84,8 @@ app.use('/api/auth', authRoutes);
 app.use('/api/students', studentRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/grades', gradesRoutes);
+app.use('/api/fees', feeRoutes);
+app.use('/api/school', schoolRoutes);
 
 // ── Health Check ──────────────────────────────────────────────────────────────
 app.get('/api/health', (req, res) => {
@@ -113,12 +127,16 @@ process.on('unhandledRejection', (err) => {
 });
 
 // ── Start Server ──────────────────────────────────────────────────────────────
-app.listen(PORT, () => {
-  console.log('');
-  console.log('╔═══════════════════════════════════════════╗');
-  console.log(`║  🚀 Server running on port ${PORT}          ║`);
-  console.log(`║  🌍 Environment: ${(process.env.NODE_ENV || 'development').padEnd(24)}║`);
-  console.log(`║  📚 API Base: http://localhost:${PORT}/api  ║`);
-  console.log('╚═══════════════════════════════════════════╝');
-  console.log('');
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log('');
+    console.log('╔═══════════════════════════════════════════╗');
+    console.log(`║  🚀 Server running on port ${PORT}          ║`);
+    console.log(`║  🌍 Environment: ${(process.env.NODE_ENV || 'development').padEnd(24)}║`);
+    console.log(`║  📚 API Base: http://localhost:${PORT}/api  ║`);
+    console.log('╚═══════════════════════════════════════════╝');
+    console.log('');
+  });
+}
+
+module.exports = app;

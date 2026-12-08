@@ -1,81 +1,108 @@
 import { useState, useEffect } from 'react';
 import { studentApi, gradesApi } from '../api/studentApi';
-import { motion } from 'framer-motion';
+import { useAuth } from '../context/AuthContext';
+import {
+  SCHOOL_CLASSES,
+  SCHOOL_SECTIONS,
+  SCHOOL_EXAM_TERMS,
+  getSubjectsForClassName,
+} from '../utils/schoolClasses';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import { Award, Search, Loader2, Save } from 'lucide-react';
+import { Award, Loader2, Save } from 'lucide-react';
 
-const COURSES = [
-  'B.Sc B.Ed Computer Science',
-  'B.Sc B.Ed Mathematics',
-  'B.A B.Ed Hindi',
-  'B.A B.Ed English',
-  'B.A B.Ed Social Science'
-];
+const ResultsManagement = ({ mode = 'results', addToast }) => {
+  const { user } = useAuth();
+  const isTeacher = user?.role === 'teacher';
+  const availableClasses = isTeacher && user?.assignedClasses?.length
+    ? SCHOOL_CLASSES.filter((c) => user.assignedClasses.includes(c.name))
+    : SCHOOL_CLASSES;
 
-const ResultsManagement = ({ addToast }) => {
-  const [course, setCourse] = useState(COURSES[0]);
-  const [subject, setSubject] = useState('');
-  const [semester, setSemester] = useState('Fall 2024');
-  
+  const [className, setClassName] = useState(availableClasses[0]?.name || '1st');
+  const [section, setSection] = useState('all');
+  const [examTerm, setExamTerm] = useState(SCHOOL_EXAM_TERMS[0]);
+  const [subject, setSubject] = useState(getSubjectsForClassName(availableClasses[0]?.name || '1st')[0]);
+
   const [students, setStudents] = useState([]);
   const [marks, setMarks] = useState({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const classSubjects = getSubjectsForClassName(className);
+
+  useEffect(() => {
+    if (!classSubjects.includes(subject)) {
+      setSubject(classSubjects[0]);
+    }
+  }, [className]);
+
   useEffect(() => {
     if (subject.trim() === '') return;
-    const delayDebounceFn = setTimeout(() => {
-      fetchData();
-    }, 500);
-    return () => clearTimeout(delayDebounceFn);
-  }, [course, semester, subject]);
+    fetchData();
+  }, [className, section, examTerm, subject]);
 
   const fetchData = async () => {
     setLoading(true);
     try {
-      const resStudents = await studentApi.getAll({ course, limit: 1000 });
-      const currentStudents = resStudents.data.students;
-
-      const resGrades = await gradesApi.getBatch(semester, subject);
+      const [resStudents, resGrades] = await Promise.all([
+        studentApi.getAll({
+          className,
+          ...(section !== 'all' ? { section } : {}),
+          limit: 100,
+          sortBy: 'rollNumber',
+          sortOrder: 'asc',
+        }),
+        gradesApi.getBatch(examTerm, subject, {
+          course: className,
+          ...(section !== 'all' ? { section } : {}),
+        }),
+      ]);
+      const currentStudents = resStudents.data.students || [];
       const existingGrades = resGrades.data || [];
 
       const marksMap = {};
-      currentStudents.forEach(s => {
-        const found = existingGrades.find(g => g.studentId === s.studentId);
+      currentStudents.forEach((s) => {
+        const found = existingGrades.find((g) => g.studentId === s.studentId);
         marksMap[s.studentId] = found ? found.grade : '';
       });
 
       setStudents(currentStudents);
       setMarks(marksMap);
     } catch (err) {
-      addToast('Failed to load marks data', 'error');
+      addToast(err.response?.data?.message || 'Failed to load examination marks', 'error');
     } finally {
       setLoading(false);
     }
   };
 
   const handleMarkChange = (studentId, val) => {
-    setMarks(prev => ({ ...prev, [studentId]: val }));
+    setMarks((prev) => ({ ...prev, [studentId]: val }));
   };
 
   const handleSave = async () => {
-    if (!subject || !semester) return addToast('Please specify Subject and Semester', 'error');
+    if (!subject || !examTerm) return addToast('Please choose examination term and subject', 'error');
     setSaving(true);
     try {
-      // Cleanest mapping payload dropping empties out
       const records = students
-        .filter(s => marks[s.studentId] && marks[s.studentId].toString().trim() !== '')
-        .map(s => ({
+        .filter((s) => marks[s.studentId] !== undefined && String(marks[s.studentId]).trim() !== '')
+        .map((s) => ({
           studentId: s.studentId,
-          grade: marks[s.studentId].toString()
+          grade: String(marks[s.studentId]).trim(),
         }));
-      
-      await gradesApi.saveBatch({ semester, subject, records });
-      addToast('Results saved successfully', 'success');
+
+      await gradesApi.saveBatch({
+        semester: examTerm,
+        examTerm,
+        subject,
+        className,
+        course: className,
+        section: section === 'all' ? '' : section,
+        records,
+      });
+      addToast(`Saved ${subject} marks for Class ${className} (${examTerm})`, 'success');
     } catch (err) {
-      addToast('Failed to save batch results', 'error');
+      addToast(err.response?.data?.message || 'Failed to save marks', 'error');
     } finally {
       setSaving(false);
     }
@@ -84,131 +111,133 @@ const ResultsManagement = ({ addToast }) => {
   const determineStatusBadge = (mark) => {
     if (!mark) return null;
     const numeric = parseFloat(mark);
-    if (!isNaN(numeric)) {
-      if (numeric >= 50) return <span className="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-xs font-bold ring-1 ring-emerald-300">PASS</span>;
-      return <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs font-bold ring-1 ring-red-300">FAIL</span>;
+    if (!Number.isNaN(numeric)) {
+      return numeric >= 35 ? (
+        <span className="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-xs font-bold">PASS</span>
+      ) : (
+        <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs font-bold">FAIL</span>
+      );
     }
-    // Handling generic letter grades roughly
-    const upper = mark.toString().toUpperCase();
-    if (['A', 'A+', 'A-', 'B', 'B+', 'B-', 'C', 'C+', 'C-'].includes(upper)) {
-        return <span className="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-xs font-bold ring-1 ring-emerald-300">PASS</span>;
-    } else if (['D', 'E', 'F'].includes(upper)) {
-        return <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs font-bold ring-1 ring-red-300">FAIL</span>;
-    }
-    return <span className="bg-muted text-muted-foreground px-2 py-0.5 rounded text-xs font-bold">LOGGED</span>;
+    const upper = String(mark).toUpperCase();
+    return ['A', 'A+', 'B', 'B+', 'C', 'C+'].includes(upper) ? (
+      <span className="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-xs font-bold">PASS</span>
+    ) : (
+      <span className="bg-amber-100 text-amber-700 px-2 py-0.5 rounded text-xs font-bold">GRADED</span>
+    );
   };
 
   return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+    <div className="space-y-6 pb-8">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h2 className="text-3xl font-bold tracking-tight">Grade Management</h2>
-          <p className="text-muted-foreground mt-1 text-sm bg-gradient-to-r from-emerald-500/10 to-transparent p-2 rounded inline-block">Evaluate class-level assignments and examinations</p>
+          <h2 className="text-3xl font-display font-bold tracking-tight">
+            {mode === 'examinations' ? 'Examinations & Marks Entry' : 'Academic Results & Marks'}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Manage term assessments and subject marks across Classes 1st–10th
+          </p>
         </div>
-        <Button onClick={handleSave} disabled={saving || loading || students.length === 0 || subject.trim() === ''}>
+        <Button onClick={handleSave} disabled={saving || loading || students.length === 0 || !subject.trim()}>
           {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-          Publish Marks
+          Save &amp; Publish Marks
         </Button>
       </div>
 
       <Card>
-        <CardHeader className="pb-4 border-b bg-muted/10">
-          <div className="flex flex-col xl:flex-row gap-4 justify-between w-full">
-            <div className="space-y-1 my-auto shrink-0">
-              <CardTitle className="flex items-center text-lg gap-2">
-                <Award className="h-5 w-5 text-emerald-500" /> Assessment Criteria
+        <CardHeader className="pb-4 border-b bg-muted/10 space-y-3">
+          <div className="flex flex-col xl:flex-row gap-3 justify-between">
+            <div>
+              <CardTitle className="flex items-center text-base gap-2">
+                <Award className="h-5 w-5 text-emerald-500" /> Examination &amp; Subject Filter
               </CardTitle>
-              <CardDescription>Lock in context to pull class array</CardDescription>
+              <CardDescription>Select Class, Section, Exam Term, and Subject</CardDescription>
             </div>
-            
-            <div className="flex flex-wrap gap-3">
+
+            <div className="flex flex-wrap gap-2.5">
               <select
-                className="flex h-10 w-full md:w-fit rounded-md border border-input bg-card text-card-foreground px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring"
-                value={course}
-                onChange={(e) => setCourse(e.target.value)}
+                className="h-10 rounded-md border border-input bg-card px-3 text-sm"
+                value={className}
+                onChange={(e) => setClassName(e.target.value)}
               >
-                {COURSES.map((c) => <option key={c} value={c}>{c}</option>)}
+                {availableClasses.map((c) => <option key={c.name} value={c.name}>{c.label}</option>)}
               </select>
-              <Input
-                placeholder="Semester (e.g. Fall 2024)"
-                className="w-full md:w-[150px] bg-background"
-                value={semester}
-                onChange={(e) => setSemester(e.target.value)}
-              />
-              <Input
-                placeholder="Subject code or Name..."
-                className="w-full md:w-[220px] bg-background"
+              <select
+                className="h-10 rounded-md border border-input bg-card px-3 text-sm"
+                value={section}
+                onChange={(e) => setSection(e.target.value)}
+              >
+                <option value="all">All Sections</option>
+                {SCHOOL_SECTIONS.map((s) => <option key={s} value={s}>Sec {s}</option>)}
+              </select>
+              <select
+                className="h-10 rounded-md border border-input bg-card px-3 text-sm"
+                value={examTerm}
+                onChange={(e) => setExamTerm(e.target.value)}
+              >
+                {SCHOOL_EXAM_TERMS.map((term) => <option key={term} value={term}>{term}</option>)}
+              </select>
+              <select
+                className="h-10 rounded-md border border-input bg-card px-3 text-sm"
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
-              />
+              >
+                {classSubjects.map((sub) => <option key={sub} value={sub}>{sub}</option>)}
+              </select>
             </div>
           </div>
         </CardHeader>
-        
+
         <CardContent className="p-0">
-          {subject.trim() === '' ? (
-            <div className="flex flex-col items-center justify-center p-12 text-center text-muted-foreground">
-              <Award className="h-8 w-8 text-muted-foreground mb-4 opacity-50" />
-              <p>Type a Subject name above to unlock the grid.</p>
+          {loading ? (
+            <div className="flex flex-col items-center justify-center p-12 text-muted-foreground">
+              <Loader2 className="h-7 w-7 animate-spin text-primary mb-3" />
+              <p className="text-sm">Fetching examination roster...</p>
             </div>
-          ) : loading ? (
-             <div className="flex flex-col items-center justify-center p-12 text-center text-muted-foreground">
-              <Loader2 className="h-8 w-8 animate-spin text-primary mb-4" />
-              <p>Fetching class roster...</p>
-             </div>
           ) : students.length === 0 ? (
-            <div className="flex flex-col items-center justify-center p-12 text-center text-muted-foreground">
-              <div className="rounded-full bg-muted p-4 mb-4">
-                <Search className="h-8 w-8 text-muted-foreground" />
-              </div>
-              <p>No students enrolled in this course track.</p>
+            <div className="p-12 text-center text-sm text-muted-foreground">
+              No students enrolled for Class {className}{section !== 'all' ? ` Section ${section}` : ''}.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">
-                <thead className="text-xs text-muted-foreground uppercase bg-muted/50 border-b">
+                <thead className="text-xs text-muted-foreground uppercase bg-muted/40 border-b">
                   <tr>
-                    <th className="px-6 py-4 font-medium">Student ID</th>
-                    <th className="px-6 py-4 font-medium">Name</th>
-                    <th className="px-6 py-4 font-medium">Recorded Mark</th>
-                    <th className="px-6 py-4 font-medium text-right w-32">Verdict</th>
+                    <th className="px-5 py-3.5 font-medium">Roll #</th>
+                    <th className="px-5 py-3.5 font-medium">Admission #</th>
+                    <th className="px-5 py-3.5 font-medium">Student Name</th>
+                    <th className="px-5 py-3.5 font-medium">Marks (Out of 100)</th>
+                    <th className="px-5 py-3.5 font-medium text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {students.map((student) => {
-                    const mark = marks[student.studentId] || '';
-                    return (
-                      <tr key={student._id} className="bg-card hover:bg-muted/30 transition-colors">
-                        <td className="px-6 py-3 whitespace-nowrap">
-                          <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-md bg-secondary text-secondary-foreground">{student.studentId}</span>
-                        </td>
-                        <td className="px-6 py-3 whitespace-nowrap font-medium text-card-foreground">
-                          {student.fullName}
-                        </td>
-                        <td className="px-6 py-3 whitespace-nowrap">
-                           <Input 
-                             type="text"
-                             className="h-9 w-32 font-bold focus:ring-emerald-500 border-muted-foreground/30 focus:border-emerald-500 transition-all dark:bg-background" 
-                             placeholder="Score / Grade"
-                             value={mark}
-                             onChange={(e) => handleMarkChange(student.studentId, e.target.value)}
-                           />
-                        </td>
-                        <td className="px-6 py-3 whitespace-nowrap text-right h-full align-middle">
-                           <div className="flex justify-end h-full items-center">
-                              {determineStatusBadge(mark)}
-                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {students.map((student) => (
+                    <tr key={student._id} className="hover:bg-muted/20">
+                      <td className="px-5 py-3 font-mono text-xs font-semibold">{student.rollNumber || '—'}</td>
+                      <td className="px-5 py-3 font-mono text-xs">{student.admissionNumber || student.studentId}</td>
+                      <td className="px-5 py-3 font-medium">
+                        {student.fullName}
+                        <span className="ml-2 text-xs text-muted-foreground">Sec {student.section}</span>
+                      </td>
+                      <td className="px-5 py-3">
+                        <Input
+                          className="w-28 h-9 text-sm font-mono"
+                          placeholder="0 - 100"
+                          value={marks[student.studentId] ?? ''}
+                          onChange={(e) => handleMarkChange(student.studentId, e.target.value)}
+                        />
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        {determineStatusBadge(marks[student.studentId])}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
           )}
         </CardContent>
       </Card>
-    </motion.div>
+    </div>
   );
 };
 

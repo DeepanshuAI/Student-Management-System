@@ -27,15 +27,53 @@ const userSchema = new mongoose.Schema(
     role: {
       type: String,
       enum: {
-        values: ['admin', 'teacher'],
-        message: 'Role must be either admin or teacher',
+        values: ['admin', 'teacher', 'parent', 'student'],
+        message: 'Role must be admin, teacher, parent, or student',
       },
       default: 'teacher',
+    },
+    phone: {
+      type: String,
+      trim: true,
+    },
+    linkedStudentIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Student',
+      },
+    ],
+    assignedClasses: {
+      type: [String],
+      default: [],
+    },
+    assignedSubjects: {
+      type: [String],
+      default: [],
+    },
+    isDemo: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    demoKey: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+    status: {
+      type: String,
+      enum: ['Active', 'Inactive'],
+      default: 'Active',
     },
   },
   {
     timestamps: true,
   }
+);
+
+userSchema.index(
+  { demoKey: 1 },
+  { unique: true, partialFilterExpression: { demoKey: { $exists: true, $type: 'string' } } }
 );
 
 // Hash password before saving

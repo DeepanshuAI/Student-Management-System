@@ -1,26 +1,20 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { studentApi } from '../api/studentApi';
-import { motion } from 'framer-motion';
+import { SCHOOL_CLASSES, SCHOOL_SECTIONS, DEFAULT_ACADEMIC_YEAR } from '../utils/schoolClasses';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import { ArrowLeft, User, Mail, BookOpen, Loader2, Save } from 'lucide-react';
+import { ArrowLeft, User, BookOpen, Users, Loader2, Save } from 'lucide-react';
 
-const COURSES = [
-  'B.Sc B.Ed Computer Science',
-  'B.Sc B.Ed Mathematics',
-  'B.A B.Ed Hindi',
-  'B.A B.Ed English',
-  'B.A B.Ed Social Science'
-];
 const GENDERS = ['Male', 'Female', 'Other'];
+const STATUSES = ['Active', 'Inactive', 'Transferred', 'Graduated', 'Suspended'];
+const RELATIONSHIPS = ['Father', 'Mother', 'Guardian'];
 
 const EditStudent = ({ addToast }) => {
   const { id } = useParams();
   const navigate = useNavigate();
   const [form, setForm] = useState(null);
-  const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -31,15 +25,26 @@ const EditStudent = ({ addToast }) => {
         const s = res.data;
         setForm({
           fullName: s.fullName || '',
-          age: s.age || '',
-          gender: s.gender || '',
+          rollNumber: String(s.rollNumber || 1),
+          dateOfBirth: s.dateOfBirth ? s.dateOfBirth.split('T')[0] : '',
+          age: String(s.age || ''),
+          gender: s.gender || 'Male',
+          photoUrl: s.photoUrl || '',
           email: s.email || '',
           phone: s.phone || '',
           address: s.address || '',
-          course: s.course || '',
-          enrollmentDate: s.enrollmentDate ? s.enrollmentDate.split('T')[0] : '',
+          classLevel: String(s.classLevel || 1),
+          section: s.section || 'A',
+          academicYear: s.academicYear || DEFAULT_ACADEMIC_YEAR,
+          admissionDate: (s.admissionDate || s.enrollmentDate || '').split('T')[0],
+          status: s.status || 'Active',
+          guardianName: s.guardianName || '',
+          guardianRelationship: s.guardianRelationship || 'Father',
+          guardianPhone: s.guardianPhone || '',
+          guardianEmail: s.guardianEmail || '',
+          emergencyContact: s.emergencyContact || '',
         });
-      } catch (err) {
+      } catch {
         addToast('Student not found', 'error');
         navigate('/students');
       } finally {
@@ -49,193 +54,176 @@ const EditStudent = ({ addToast }) => {
     fetchStudent();
   }, [id, navigate, addToast]);
 
-  const validate = () => {
-    const e = {};
-    if (!form.fullName.trim()) e.fullName = 'Full name is required';
-    if (!form.age) e.age = 'Age is required';
-    else if (isNaN(form.age) || +form.age < 1 || +form.age > 120) e.age = 'Age must be between 1 and 120';
-    if (!form.gender) e.gender = 'Gender is required';
-    if (!form.email.trim()) e.email = 'Email is required';
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) e.email = 'Invalid email format';
-    if (!form.phone.trim()) e.phone = 'Phone is required';
-    else if (!/^\+91[-\s]?\d{10}$/.test(form.phone)) e.phone = 'Phone must start with +91 followed by 10 digits';
-    if (!form.address.trim()) e.address = 'Address is required';
-    if (!form.course) e.course = 'Course is required';
-    if (!form.enrollmentDate) e.enrollmentDate = 'Enrollment date is required';
-    return e;
-  };
-
   const handleChange = (e) => {
     const { name, value } = e.target;
     setForm((prev) => ({ ...prev, [name]: value }));
-    if (errors[name]) setErrors((prev) => ({ ...prev, [name]: '' }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const validationErrors = validate();
-    if (Object.keys(validationErrors).length > 0) {
-      setErrors(validationErrors);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
+    const selectedClass = SCHOOL_CLASSES.find((c) => String(c.level) === String(form.classLevel));
     setSubmitting(true);
     try {
-      await studentApi.update(id, form);
-      addToast('Student updated successfully!', 'success');
+      await studentApi.update(id, {
+        ...form,
+        classLevel: Number(form.classLevel),
+        className: selectedClass?.name || '1st',
+        course: selectedClass?.name || '1st',
+        rollNumber: Number(form.rollNumber) || 1,
+        age: Number(form.age) || 10,
+        enrollmentDate: form.admissionDate,
+      });
+      addToast('Student profile updated', 'success');
       navigate(`/students/${id}`);
     } catch (err) {
       const data = err.response?.data;
-      if (data?.errors) {
-        addToast(data.errors.join(', '), 'error');
-      } else if (data?.message) {
-        addToast(data.message, 'error');
-      } else {
-        addToast(`Failed: ${err.message || 'Failed to update student'}`, 'error');
-      }
+      addToast(data?.errors?.join(', ') || data?.message || 'Failed to update student', 'error');
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (loading) return (
-    <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
-      <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      <p className="text-muted-foreground font-medium animate-pulse">Loading profile data...</p>
-    </div>
-  );
-
-  const ErrorMsg = ({ msg }) => msg ? <p className="text-[12px] font-medium text-destructive mt-1.5">{msg}</p> : null;
+  if (loading || !form) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <p className="text-muted-foreground font-medium">Loading profile data...</p>
+      </div>
+    );
+  }
 
   return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6 max-w-4xl mx-auto pb-10">
+    <div className="space-y-6 max-w-4xl mx-auto pb-10">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h2 className="text-3xl font-bold tracking-tight">Edit Student Profile</h2>
-          <p className="text-muted-foreground mt-1 text-sm bg-gradient-to-r from-amber-500/10 to-transparent p-2 rounded inline-block">Review and modify existing student records</p>
+          <h2 className="text-3xl font-display font-bold tracking-tight">Edit Student Record</h2>
+          <p className="text-sm text-muted-foreground">Update personal, class, or guardian details</p>
         </div>
         <Button variant="outline" onClick={() => navigate(-1)}>
-          <ArrowLeft className="mr-2 h-4 w-4" /> Cancel Edit
+          <ArrowLeft className="mr-2 h-4 w-4" /> Cancel
         </Button>
       </div>
 
-      <form onSubmit={handleSubmit} noValidate>
-        <div className="space-y-6">
-          {/* Card sections mirror Add form to preserve visual consistency */}
-          <Card>
-            <CardHeader className="pb-4 border-b bg-muted/10">
-              <CardTitle className="flex items-center text-lg gap-2">
-                <User className="h-5 w-5 text-primary" /> Personal Details
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-6">
-              <div className="grid md:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Full Name <span className="text-destructive">*</span></label>
-                  <Input name="fullName" value={form.fullName} onChange={handleChange} className={errors.fullName ? 'border-destructive focus-visible:ring-destructive' : ''} />
-                  <ErrorMsg msg={errors.fullName} />
-                </div>
-                
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Age <span className="text-destructive">*</span></label>
-                  <Input type="number" name="age" value={form.age} onChange={handleChange} className={errors.age ? 'border-destructive focus-visible:ring-destructive' : ''} />
-                  <ErrorMsg msg={errors.age} />
-                </div>
+      <form onSubmit={handleSubmit} className="space-y-6">
+        <Card>
+          <CardHeader className="pb-4 border-b bg-muted/10">
+            <CardTitle className="flex items-center text-base gap-2">
+              <User className="h-4 w-4 text-primary" /> Personal Details
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-6 grid md:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Full Name *</label>
+              <Input name="fullName" value={form.fullName} onChange={handleChange} required />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Date of Birth</label>
+              <Input type="date" name="dateOfBirth" value={form.dateOfBirth} onChange={handleChange} />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Age *</label>
+              <Input type="number" name="age" value={form.age} onChange={handleChange} required />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Gender *</label>
+              <select name="gender" value={form.gender} onChange={handleChange} className="h-10 w-full rounded-md border border-input bg-card px-3 text-sm">
+                {GENDERS.map((g) => <option key={g} value={g}>{g}</option>)}
+              </select>
+            </div>
+          </CardContent>
+        </Card>
 
-                <div className="space-y-2 md:col-span-2">
-                  <label className="text-sm font-medium">Gender <span className="text-destructive">*</span></label>
-                  <select 
-                    name="gender" 
-                    value={form.gender} 
-                    onChange={handleChange} 
-                    className={`flex h-10 w-full rounded-md border border-input bg-card text-card-foreground px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${errors.gender ? 'border-destructive focus-visible:ring-destructive' : ''}`}
-                  >
-                    {GENDERS.map(g => <option key={g} value={g}>{g}</option>)}
-                  </select>
-                  <ErrorMsg msg={errors.gender} />
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+        <Card>
+          <CardHeader className="pb-4 border-b bg-muted/10">
+            <CardTitle className="flex items-center text-base gap-2">
+              <BookOpen className="h-4 w-4 text-emerald-500" /> Class &amp; Academic Details
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-6 grid md:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Class / Grade *</label>
+              <select name="classLevel" value={form.classLevel} onChange={handleChange} className="h-10 w-full rounded-md border border-input bg-card px-3 text-sm">
+                {SCHOOL_CLASSES.map((c) => <option key={c.level} value={c.level}>{c.label}</option>)}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Section</label>
+              <select name="section" value={form.section} onChange={handleChange} className="h-10 w-full rounded-md border border-input bg-card px-3 text-sm">
+                {SCHOOL_SECTIONS.map((s) => <option key={s} value={s}>Section {s}</option>)}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Roll Number</label>
+              <Input type="number" min="1" name="rollNumber" value={form.rollNumber} onChange={handleChange} />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Academic Year</label>
+              <Input name="academicYear" value={form.academicYear} onChange={handleChange} />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Admission Date *</label>
+              <Input type="date" name="admissionDate" value={form.admissionDate} onChange={handleChange} required />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Enrollment Status</label>
+              <select name="status" value={form.status} onChange={handleChange} className="h-10 w-full rounded-md border border-input bg-card px-3 text-sm">
+                {STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
+              </select>
+            </div>
+          </CardContent>
+        </Card>
 
-          <Card>
-            <CardHeader className="pb-4 border-b bg-muted/10">
-              <CardTitle className="flex items-center text-lg gap-2">
-                <Mail className="h-5 w-5 text-amber-500" /> Contact Information
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-6">
-              <div className="grid md:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Email Address <span className="text-destructive">*</span></label>
-                  <Input type="email" name="email" value={form.email} onChange={handleChange} className={errors.email ? 'border-destructive focus-visible:ring-destructive' : ''} />
-                  <ErrorMsg msg={errors.email} />
-                </div>
-                
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Phone Number <span className="text-destructive">*</span></label>
-                  <Input type="tel" name="phone" value={form.phone} onChange={handleChange} className={errors.phone ? 'border-destructive focus-visible:ring-destructive' : ''} />
-                  <ErrorMsg msg={errors.phone} />
-                </div>
+        <Card>
+          <CardHeader className="pb-4 border-b bg-muted/10">
+            <CardTitle className="flex items-center text-base gap-2">
+              <Users className="h-4 w-4 text-blue-500" /> Guardian &amp; Contact Information
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-6 grid md:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Email *</label>
+              <Input type="email" name="email" value={form.email} onChange={handleChange} required />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Phone *</label>
+              <Input name="phone" value={form.phone} onChange={handleChange} required />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Guardian Name</label>
+              <Input name="guardianName" value={form.guardianName} onChange={handleChange} />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Relationship</label>
+              <select name="guardianRelationship" value={form.guardianRelationship} onChange={handleChange} className="h-10 w-full rounded-md border border-input bg-card px-3 text-sm">
+                {RELATIONSHIPS.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Guardian Phone</label>
+              <Input name="guardianPhone" value={form.guardianPhone} onChange={handleChange} />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Emergency Contact</label>
+              <Input name="emergencyContact" value={form.emergencyContact} onChange={handleChange} />
+            </div>
+            <div className="space-y-1.5 md:col-span-2">
+              <label className="text-sm font-medium">Address *</label>
+              <textarea name="address" value={form.address} onChange={handleChange} rows={3} className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" required />
+            </div>
+          </CardContent>
+        </Card>
 
-                <div className="space-y-2 md:col-span-2">
-                  <label className="text-sm font-medium">Physical Address <span className="text-destructive">*</span></label>
-                  <textarea 
-                    name="address" 
-                    value={form.address} 
-                    onChange={handleChange} 
-                    rows={3}
-                    className={`flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring resize-y ${errors.address ? 'border-destructive focus-visible:ring-destructive' : ''}`}
-                  />
-                  <ErrorMsg msg={errors.address} />
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-4 border-b bg-muted/10">
-              <CardTitle className="flex items-center text-lg gap-2">
-                <BookOpen className="h-5 w-5 text-emerald-500" /> Academic Enrollment
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-6">
-              <div className="grid md:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Course Assignment <span className="text-destructive">*</span></label>
-                  <select 
-                    name="course" 
-                    value={form.course} 
-                    onChange={handleChange} 
-                    className={`flex h-10 w-full rounded-md border border-input bg-card text-card-foreground px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${errors.course ? 'border-destructive focus-visible:ring-destructive' : ''}`}
-                  >
-                    {COURSES.map(c => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                  <ErrorMsg msg={errors.course} />
-                </div>
-                
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Enrollment Date <span className="text-destructive">*</span></label>
-                  <Input type="date" name="enrollmentDate" value={form.enrollmentDate} onChange={handleChange} className={errors.enrollmentDate ? 'border-destructive focus-visible:ring-destructive' : ''} />
-                  <ErrorMsg msg={errors.enrollmentDate} />
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <div className="flex items-center justify-end gap-4 p-4 rounded-lg bg-muted/30 border">
-            <Button type="button" variant="ghost" onClick={() => navigate(-1)}>
-              Discard Changes
-            </Button>
-            <Button type="submit" size="lg" disabled={submitting}>
-              {submitting ? (
-                <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving Changes...</>
-              ) : <><Save className="mr-2 h-4 w-4" /> Save Profile Updates</>}
-            </Button>
-          </div>
+        <div className="flex justify-end gap-3">
+          <Button type="button" variant="outline" onClick={() => navigate(-1)}>
+            Discard
+          </Button>
+          <Button type="submit" disabled={submitting}>
+            {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+            Save Profile Updates
+          </Button>
         </div>
       </form>
-    </motion.div>
+    </div>
   );
 };
 

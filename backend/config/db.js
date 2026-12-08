@@ -1,17 +1,19 @@
 const mongoose = require('mongoose');
+const { getEffectiveMongoUri } = require('../utils/schoolConfig');
 
 let isConnected = false;
 
 const connectDB = async () => {
   if (isConnected) return;
 
-  if (!process.env.MONGO_URI) {
-    console.error('❌ MONGO_URI is not defined in environment variables');
+  const uri = getEffectiveMongoUri(process.env);
+  if (!uri) {
+    console.error('❌ MONGO_URI (or MONGO_DEMO_URI when DEMO_MODE=true) is not defined in environment variables');
     process.exit(1);
   }
 
   try {
-    const conn = await mongoose.connect(process.env.MONGO_URI, {
+    const conn = await mongoose.connect(uri, {
       serverSelectionTimeoutMS: 10000, // Fail fast if Atlas unreachable
       socketTimeoutMS: 45000,
       maxPoolSize: 10,                 // Connection pool for production

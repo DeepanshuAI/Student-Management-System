@@ -1,4 +1,9 @@
 const mongoose = require('mongoose');
+const {
+  DEFAULT_ACADEMIC_YEAR,
+  computeAgeFromDob,
+  normalizeSchoolClassInput,
+} = require('../utils/schoolConfig');
 
 const studentSchema = new mongoose.Schema(
   {
@@ -6,6 +11,16 @@ const studentSchema = new mongoose.Schema(
       type: String,
       unique: true,
       trim: true,
+    },
+    admissionNumber: {
+      type: String,
+      trim: true,
+    },
+    rollNumber: {
+      type: Number,
+      min: [1, 'Roll number must be at least 1'],
+      max: [500, 'Roll number cannot exceed 500'],
+      default: 1,
     },
     fullName: {
       type: String,
@@ -44,38 +59,118 @@ const studentSchema = new mongoose.Schema(
     dateOfBirth: {
       type: Date,
     },
+    photoUrl: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     address: {
       type: String,
       required: [true, 'Address is required'],
       trim: true,
     },
+    classLevel: {
+      type: Number,
+      min: 1,
+      max: 10,
+      default: null,
+    },
+    className: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     course: {
       type: String,
-      required: [true, 'Course is required'],
+      required: [true, 'Class is required'],
       trim: true,
     },
     year: {
       type: String,
       trim: true,
     },
+    section: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: 'A',
+    },
+    academicYear: {
+      type: String,
+      trim: true,
+      default: DEFAULT_ACADEMIC_YEAR,
+    },
+    admissionDate: {
+      type: Date,
+    },
     enrollmentDate: {
       type: Date,
-      required: [true, 'Enrollment date is required'],
+      required: [true, 'Admission / enrollment date is required'],
+    },
+    classTeacherId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
     },
     status: {
       type: String,
       enum: {
-        values: ['Active', 'Inactive', 'Graduated', 'Suspended'],
-        message: 'Status must be Active, Inactive, Graduated, or Suspended',
+        values: ['Active', 'Inactive', 'Transferred', 'Graduated', 'Suspended'],
+        message: 'Status must be Active, Inactive, Transferred, Graduated, or Suspended',
       },
       default: 'Active',
     },
     guardianName: {
       type: String,
       trim: true,
+      default: '',
+    },
+    guardianRelationship: {
+      type: String,
+      enum: ['Parent', 'Father', 'Mother', 'Guardian', ''],
+      default: 'Parent',
     },
     guardianPhone: {
       type: String,
+      trim: true,
+      default: '',
+    },
+    guardianEmail: {
+      type: String,
+      lowercase: true,
+      trim: true,
+      default: '',
+    },
+    guardianAddress: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    emergencyContact: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    parentUserIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+      },
+    ],
+    studentUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    isDemo: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    demoKey: {
+      type: String,
+      trim: true,
+      default: undefined,
     },
     documents: [
       {
@@ -91,25 +186,83 @@ const studentSchema = new mongoose.Schema(
   }
 );
 
-// Auto-generate studentId before saving if not set
-studentSchema.pre('save', async function (next) {
+studentSchema.pre('validate', function syncSchoolStudentFields(next) {
+  // Sync Admission Number <-> studentId
+  if (this.admissionNumber && !this.studentId) {
+    this.studentId = this.admissionNumber;
+  } else if (this.studentId && !this.admissionNumber) {
+    this.admissionNumber = this.studentId;
+  }
+
+  // Sync Admission Date <-> enrollmentDate
+  if (this.admissionDate && !this.enrollmentDate) {
+    this.enrollmentDate = this.admissionDate;
+  } else if (this.enrollmentDate && !this.admissionDate) {
+    this.admissionDate = this.enrollmentDate;
+  }
+
+  // Derive age cleanly from DOB if age was not explicitly sent
+  if ((!this.age || Number.isNaN(Number(this.age))) && this.dateOfBirth) {
+    const derivedAge = computeAgeFromDob(this.dateOfBirth);
+    if (derivedAge) this.age = derivedAge;
+  }
+
+  // Sync Class Level / Class Name / legacy course alias
+  const normalized = normalizeSchoolClassInput({
+    classLevel: this.classLevel,
+    className: this.className,
+    course: this.course,
+  });
+  if (normalized.classLevel) {
+    this.classLevel = normalized.classLevel;
+    this.className = normalized.className;
+    this.course = normalized.className;
+  } else if (this.course && !this.className) {
+    this.className = this.course;
+  } else if (this.className && !this.course) {
+    this.course = this.className;
+  }
+
+  next();
+});
+
+// Auto-generate studentId / admissionNumber before saving if not set
+studentSchema.pre('save', async function generateAdmissionIds(next) {
   if (!this.studentId) {
     const year = new Date().getFullYear();
-    const lastStudent = await mongoose.model('Student').findOne({ studentId: new RegExp(`^SMS-${year}-`) }).sort({ studentId: -1 });
+    const prefix = this.classLevel ? 'ADM' : 'SMS';
+    const lastStudent = await mongoose
+      .model('Student')
+      .findOne({ studentId: new RegExp(`^${prefix}-${year}-`) })
+      .sort({ studentId: -1 })
+      .lean();
     if (!lastStudent) {
-      this.studentId = `SMS-${year}-1000`;
+      this.studentId = `${prefix}-${year}-1001`;
     } else {
-      const lastIdNum = parseInt(lastStudent.studentId.split('-')[2], 10);
-      this.studentId = `SMS-${year}-${lastIdNum + 1}`;
+      const lastIdNum = parseInt(String(lastStudent.studentId).split('-')[2], 10) || 1000;
+      this.studentId = `${prefix}-${year}-${lastIdNum + 1}`;
     }
+    this.admissionNumber = this.studentId;
+  } else if (!this.admissionNumber) {
+    this.admissionNumber = this.studentId;
   }
   next();
 });
 
-// Indexes for search performance
-studentSchema.index({ fullName: 'text', email: 'text', studentId: 'text' });
-studentSchema.index({ course: 1 });
+// Indexes for search & school class filtering performance
+studentSchema.index({ fullName: 'text', email: 'text', studentId: 'text', admissionNumber: 'text' });
+studentSchema.index({ classLevel: 1, section: 1, rollNumber: 1 });
+studentSchema.index({ course: 1, section: 1 });
+studentSchema.index({ academicYear: 1, classLevel: 1 });
 studentSchema.index({ enrollmentDate: 1 });
 studentSchema.index({ status: 1 });
+studentSchema.index(
+  { admissionNumber: 1 },
+  { unique: true, partialFilterExpression: { admissionNumber: { $exists: true, $type: 'string' } } }
+);
+studentSchema.index(
+  { demoKey: 1 },
+  { unique: true, partialFilterExpression: { demoKey: { $exists: true, $type: 'string' } } }
+);
 
 module.exports = mongoose.model('Student', studentSchema);
